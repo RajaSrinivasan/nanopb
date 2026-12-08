@@ -2567,6 +2567,11 @@ optparser.add_option("--no-strip-path", dest="strip_path", action="store_false",
     help="Opposite of --strip-path (default since 0.4.0)")
 optparser.add_option("--cpp-descriptors", action="store_true",
     help="Generate C++ descriptors to lookup by type (e.g. pb_field_t for a message)")
+optparser.add_option("--ada-spec", dest="ada_spec", action="store_true", default=False,
+    help="Also emit an Ada package (.ads/.adb) of Convention C records, and "
+         "sizeof/offsetof symbols in the .pb.c. Supports FT_STATIC and FT_CALLBACK. "
+         "Rejects FT_POINTER, packed_struct, packed_enum, and extension ranges. "
+         "Requires 16-bit pb_size_t (do not define PB_FIELD_32BIT).")
 optparser.add_option("-T", "--no-timestamp", dest="notimestamp", action="store_true", default=True,
     help="Don't add timestamp to .pb.h and .pb.c preambles (default since 0.4.0)")
 optparser.add_option("-t", "--timestamp", dest="notimestamp", action="store_false", default=True,
@@ -2752,6 +2757,12 @@ def process_file(filename, fdesc, options, other_files = {}):
     headerdata = ''.join(f.generate_header(includes, headerbasename, options))
     sourcedata = ''.join(f.generate_source(headerbasename, options))
 
+    ada_spec = None
+    if getattr(options, 'ada_spec', False):
+        import nanopb_ada
+        ada_spec = nanopb_ada.generate(f, headerbasename)
+        sourcedata += ada_spec.c_extra
+
     # Check if there were any lines in .options that did not match a member
     for optfilename, entries in f.optfiles:
         unmatched = [n for n,o in entries if n not in Globals.matched_namemasks]
@@ -2766,8 +2777,14 @@ def process_file(filename, fdesc, options, other_files = {}):
                 if not Globals.verbose_options:
                     sys.stderr.write("Use  protoc --nanopb-out=-v:.   to see a list of the field names.\n")
 
-    return {'headername': headername, 'headerdata': headerdata,
-            'sourcename': sourcename, 'sourcedata': sourcedata}
+    result = {'headername': headername, 'headerdata': headerdata,
+              'sourcename': sourcename, 'sourcedata': sourcedata}
+    if ada_spec is not None:
+        result['adaspecname'] = ada_spec.spec_name
+        result['adaspecdata'] = ada_spec.spec
+        result['adabodyname'] = ada_spec.body_name
+        result['adabodydata'] = ada_spec.body
+    return result
 
 def main_cli():
     '''Main function when invoked directly from the command line.'''
@@ -2812,13 +2829,23 @@ def main_cli():
 
     # Then generate the headers / sources
     for fdesc in out_fdescs.values():
-        results = process_file(fdesc.name, fdesc, options, other_files)
+        try:
+            results = process_file(fdesc.name, fdesc, options, other_files)
+        except Exception as ex:
+            # AdaUnsupported is an Exception subclass defined in nanopb_ada.
+            if ex.__class__.__name__ == 'AdaUnsupported':
+                sys.stderr.write("nanopb --ada-spec: %s\n" % ex)
+                sys.exit(1)
+            raise
 
         base_dir = options.output_dir or ''
         to_write = [
             (os.path.join(base_dir, results['headername']), results['headerdata']),
             (os.path.join(base_dir, results['sourcename']), results['sourcedata']),
         ]
+        if 'adaspecname' in results:
+            to_write.append((os.path.join(base_dir, results['adaspecname']), results['adaspecdata']))
+            to_write.append((os.path.join(base_dir, results['adabodyname']), results['adabodydata']))
 
         if not options.quiet:
             paths = " and ".join([x[0] for x in to_write])
@@ -2893,15 +2920,25 @@ def main_plugin():
     for filename in request.file_to_generate:
         for fdesc in request.proto_file:
             if fdesc.name == filename:
-                results = process_file(filename, fdesc, options, other_files)
+                try:
+                    results = process_file(filename, fdesc, options, other_files)
+                except Exception as ex:
+                    if ex.__class__.__name__ == 'AdaUnsupported':
+                        response.error = "nanopb --ada-spec: %s" % ex
+                        io.open(sys.stdout.fileno(), "wb").write(response.SerializeToString())
+                        sys.exit(1)
+                    raise
 
-                f = response.file.add()
-                f.name = results['headername']
-                f.content = results['headerdata']
+                def _add_response_file(name, content):
+                    item = response.file.add()
+                    item.name = name.replace('\\', '/')
+                    item.content = content
 
-                f = response.file.add()
-                f.name = results['sourcename']
-                f.content = results['sourcedata']
+                _add_response_file(results['headername'], results['headerdata'])
+                _add_response_file(results['sourcename'], results['sourcedata'])
+                if 'adaspecname' in results:
+                    _add_response_file(results['adaspecname'], results['adaspecdata'])
+                    _add_response_file(results['adabodyname'], results['adabodydata'])
 
     if hasattr(plugin_pb2.CodeGeneratorResponse, "FEATURE_PROTO3_OPTIONAL"):
         response.supported_features = plugin_pb2.CodeGeneratorResponse.FEATURE_PROTO3_OPTIONAL

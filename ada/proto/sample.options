@@ -1,0 +1,8 @@
+sample.proto type:FT_STATIC
+Sample.name max_size:16
+Sample.samples max_count:4
+Sample.payload max_size:8
+Sample.mac max_size:6 fixed_length:true
+Sample.flags max_count:3 fixed_count:true
+Sample.gain int_size:IS_16
+Note.text type:FT_CALLBACK

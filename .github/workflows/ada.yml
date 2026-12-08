@@ -1,0 +1,103 @@
+name: Ada bindings
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'ada/**'
+      - 'generator/**'
+      - 'pb.h'
+      - 'pb_common.c'
+      - 'pb_common.h'
+      - 'pb_encode.c'
+      - 'pb_encode.h'
+      - 'pb_decode.c'
+      - 'pb_decode.h'
+      - '.github/workflows/ada.yml'
+  pull_request:
+    paths:
+      - 'ada/**'
+      - 'generator/**'
+      - 'pb.h'
+      - 'pb_common.c'
+      - 'pb_common.h'
+      - 'pb_encode.c'
+      - 'pb_encode.h'
+      - 'pb_decode.c'
+      - 'pb_decode.h'
+      - '.github/workflows/ada.yml'
+
+jobs:
+  ada:
+    name: Host and STM32F4 Alire builds
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v7
+
+      - name: Setup Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.x'
+
+      - name: Install protoc
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y protobuf-compiler python3-protobuf unzip curl
+
+      - name: Install Alire
+        run: |
+          curl -fsSL -o /tmp/alr.zip -L \
+            https://github.com/alire-project/alire/releases/download/v2.1.0/alr-2.1.0-bin-x86_64-linux.zip
+          unzip -q /tmp/alr.zip -d "$HOME/alr-inst"
+          echo "$HOME/alr-inst/bin" >> "$GITHUB_PATH"
+
+      - name: Select native toolchain
+        run: |
+          alr -n toolchain --select gnat_native=14.2.1 gprbuild=25.0.1 --disable-assistant
+
+      - name: Generator unit tests
+        run: python3 ada/tests/test_ada_generator.py -v
+
+      - name: Build and run host crate
+        run: |
+          set -o pipefail
+          cd ada/nanopb_host
+          alr -n build
+          alr -n run | tee "$GITHUB_WORKSPACE/host_roundtrip.log"
+
+      - name: Build STM32F4 crate
+        run: |
+          set -o pipefail
+          cd ada/nanopb_stm32f4
+          alr -n build
+          alr -n exec -- arm-eabi-size bin/stm32_demo | tee "$GITHUB_WORKSPACE/stm32_size.log"
+          alr -n exec -- arm-eabi-nm -g --defined-only bin/stm32_demo | tee "$GITHUB_WORKSPACE/stm32_nm.log"
+
+      - name: Host vs arm-eabi layout
+        run: |
+          set -o pipefail
+          ARM_GCC="$(cd ada/nanopb_stm32f4 && alr -n exec -- which arm-eabi-gcc | tail -n 1)"
+          echo "ARM_GCC=$ARM_GCC"
+          test -x "$ARM_GCC"
+          ARM_GCC="$ARM_GCC" LAYOUT_REPORT="$GITHUB_WORKSPACE/layout_report.txt" \
+            python3 ada/tests/test_layout.py | tee "$GITHUB_WORKSPACE/layout_test.log"
+
+      - name: Upload Ada test artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ada-test-outputs
+          retention-days: 30
+          if-no-files-found: warn
+          path: |
+            host_roundtrip.log
+            stm32_size.log
+            stm32_nm.log
+            layout_report.txt
+            layout_test.log
+            ada/generated/
+            ada/nanopb_host/bin/
+            ada/nanopb_stm32f4/bin/
+            ada/nanopb_host/obj/
+            ada/nanopb_stm32f4/obj/
