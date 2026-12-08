@@ -51,6 +51,89 @@ You can further customize the header generation by creating an `.options` file.
 See [documentation](https://jpa.kapsi.fi/nanopb/docs/concepts.html#modifying-generator-behaviour) for details.
 
 
+Using nanopb from Ada
+---------------------
+Ada code can call `pb_encode` / `pb_decode` directly. There is no C shim.
+`--ada-spec` writes a package of `Convention => C` records (same field order as
+the `.h`, including `has_`, `_count`, bytes records, `char_array` strings, and
+oneof as `which_` plus `Unchecked_Union`) and imports each `Foo_msg` descriptor.
+The `.pb.c` also exports `Foo_c_size` / `Foo_c_off_*`, and the Ada package body
+checks `'Object_Size` and component addresses against those symbols at elaboration.
+
+```
+python3 generator/nanopb_generator.py --ada-spec -D generated my.proto
+# protoc plugin:
+protoc --plugin=protoc-gen-nanopb=generator/protoc-gen-nanopb \
+    --nanopb_opt=--ada-spec --nanopb_out=generated my.proto
+```
+
+The supported profile is static allocation (`type:FT_STATIC` in the `.options`
+file, with `max_size` / `max_count`) plus `FT_CALLBACK` fields stored as
+`pb_callback_t`. The generator rejects `FT_POINTER`, `packed_struct`,
+`packed_enum`, and extension ranges. `PB_FIELD_32BIT`, `PB_NO_ERRMSG`,
+`PB_ENABLE_MALLOC`, `PB_MESSAGE_NESTING_MAX`, and `PB_WITHOUT_64BIT` are
+rejected when the runtime C file `ada/src/pb_ada_abi.c` is compiled, because
+they change struct layout. `which_<oneof>` is the protobuf tag number. The
+`Unchecked_Union` discriminant is not stored. Give strings and bytes a bound
+(`max_size` includes the terminating NUL). A component whose name matches its
+type (`unit` / `Unit`) is emitted as `unit_Value` because Ada names are
+case-insensitive. That rename is local to the record. Message and enum type
+names are not given a private suffix: both files compute the same Ada name
+from the C type (`google_protobuf_Timestamp`, or `Type_Id` when the C name is
+the keyword `type`). If that name is already used in the package, generation
+stops with an error instead of inventing a different name.
+
+A field whose type lives in another `.proto` is `Package.Type`. The package
+name is the other file's basename (`timestamp.proto` → `Timestamp_Pb`).
+Generate that file with `--ada-spec` too, or the `with` will not resolve.
+`google.protobuf.Timestamp` is the usual case: every record that carries one
+embeds the same 16-byte struct (`int64 seconds` at 0, `int32 nanos` at 8,
+alignment 8 on both the host and Cortex-M4). Proto2 `required` has no `has_`
+flag; `optional` does; `repeated` needs `max_count`; a oneof stores the tag
+in `which_`. None of that changes the timestamp wire format. The generated
+`timestamp.pb.*` and `timestamp_pb.ad*` files are committed under
+`ada/generated` (including `google/protobuf/timestamp.pb.h`, which is the
+include path nanopb emits). Rebuild them with `--ada-spec` when nanopb or
+`timestamp.proto` changes; `alr build` does not run protoc.
+
+Two Alire crates share `ada/src` (the runtime binding) and `ada/generated`
+(the sample message). Each builds with `alr build`:
+
+* `ada/nanopb_host` — native GNAT, full runtime. `alr run` encodes and decodes
+  a sample (oneof, bytes, fixed array, enum, nested message, callback) and
+  checks the bytes against the C library.
+* `ada/nanopb_stm32f4` — `Target = arm-eabi`, `Runtime = light-stm32f4`, C
+  compiled with that toolchain's `arm-eabi-gcc -std=c11` and no malloc. The
+  example encodes and decodes into a static buffer. It links to an ELF; it
+  does not need a board. `light-stm32f4` is the hard-float Cortex-M4 runtime
+  used with [Ada Drivers Library](https://github.com/AdaCore/Ada_Drivers_Library).
+  An ADL project can compile the same `ada/src` and generated sources with its
+  own runtime instead of building this crate.
+
+Toolchains (once per machine):
+
+```
+alr toolchain --select gnat_native=14.2.1 gprbuild=25.0.1
+cd ada/nanopb_host && alr build && alr run
+cd ada/nanopb_stm32f4 && alr build
+```
+
+The STM32F4 crate depends on `gnat_arm_elf=14.2.1`, which `alr build` downloads.
+`arm-eabi-gcc` defaults to `-fshort-enums`, which makes a nanopb enum 1 byte
+while the Ada type is 4 (`for Enum'Size use 32`). Without `-fno-short-enums`,
+`which_reading` in the sample message moves from offset 76 to 74 even though
+`sizeof` stays 120. The STM32F4 project passes `-fno-short-enums`, and the
+generated `.pb.c` static-asserts the enum size. Keep that flag if you compile
+the C sources yourself. The light runtime itself is built with short enums, so
+the link prints a warning about 32-bit enums in the nanopb objects. The
+message records still match the Ada specification.
+`memcpy` and `memset` come from the light runtime's libgnat. `pb_decode`
+also calls `strcmp` on error strings; `ada/src/pb_ada_libc.c` provides that
+for the STM32F4 crate, which links with `-nolibc`. Do not define
+`PB_ENABLE_MALLOC`. Compare `'Object_Size` to `sizeof`, not `'Size`:
+`'Size` omits trailing padding.
+
+
 Running the tests
 -----------------
 If you want to perform further development of the nanopb core, or to verify

@@ -179,6 +179,7 @@ other mechanisms, as they affect the whole generation:
 * `--no-timestamp`: Do not add timestamp to generated files.
 * `--strip-path`: Remove relative path from generated `#include` directives.
 * `--cpp-descriptors`: Generate extra convenience definitions for use from C++
+* `--ada-spec`: Also emit `file_pb.ads` / `file_pb.adb` (`Convention => C` records and an elaboration check against `sizeof`/`offsetof`) and append `Foo_c_size` symbols to the `.pb.c`. See the Ada section in the top-level README.
 
 For a full list of generator command line options, use `nanopb_generator.py --help`:
 

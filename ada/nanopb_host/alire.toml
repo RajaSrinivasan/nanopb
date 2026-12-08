@@ -1,0 +1,15 @@
+name = "nanopb_host"
+description = "Nanopb Ada bindings and host encode/decode example (native GNAT)"
+version = "1.0.0"
+licenses = "Zlib"
+website = "https://github.com/RajaSrinivasan/nanopb"
+tags = ["protobuf", "nanopb", "ada"]
+
+executables = ["host_roundtrip"]
+project-files = ["nanopb_host.gpr"]
+
+[[depends-on]]
+gnat_native = "=14.2.1"
+
+[configuration]
+disabled = true

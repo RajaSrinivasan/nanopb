@@ -1,0 +1,37 @@
+syntax = "proto2";
+
+enum Unit {
+    UNIT_RAW = 0;
+    UNIT_CELSIUS = 1;
+    UNIT_VOLT = 2;
+}
+
+message Empty {}
+
+message Point {
+    required int32 x = 1;
+    required int32 y = 2;
+}
+
+message Sample {
+    required int32 id = 1;
+    optional string name = 2;
+    optional bool active = 3;
+    repeated int32 samples = 4;
+    required bytes payload = 5;
+    required bytes mac = 6;
+    optional double temperature = 7;
+    required Unit unit = 8;
+    oneof reading {
+        float volts = 9;
+        int64 ticks = 10;
+    }
+    required Empty marker = 11;
+    repeated uint32 flags = 12;
+    required Point origin = 13;
+    optional int32 gain = 14;
+}
+
+message Note {
+    required string text = 1;
+}

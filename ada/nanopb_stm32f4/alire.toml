@@ -1,0 +1,15 @@
+name = "nanopb_stm32f4"
+description = "Nanopb Ada bindings for STM32F4 (arm-eabi, light-stm32f4)"
+version = "1.0.0"
+licenses = "Zlib"
+website = "https://github.com/RajaSrinivasan/nanopb"
+tags = ["protobuf", "nanopb", "ada", "embedded", "stm32"]
+
+executables = ["stm32_demo"]
+project-files = ["nanopb_stm32f4.gpr"]
+
+[[depends-on]]
+gnat_arm_elf = "=14.2.1"
+
+[configuration]
+disabled = true

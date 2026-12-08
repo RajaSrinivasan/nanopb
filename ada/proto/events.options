@@ -1,0 +1,2 @@
+events.proto type:FT_STATIC
+Event.hops max_count:3
