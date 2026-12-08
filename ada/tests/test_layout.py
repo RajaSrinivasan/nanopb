@@ -17,13 +17,20 @@ import tempfile
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
 GENERATED = os.path.join(ROOT, 'ada', 'generated')
-PB_C = os.path.join(GENERATED, 'sample.pb.c')
-ADS = os.path.join(GENERATED, 'sample_pb.ads')
+ADS_FILES = [
+    os.path.join(GENERATED, name)
+    for name in ('timestamp_pb.ads', 'events_pb.ads', 'log_pb.ads', 'sample_pb.ads')
+]
 
 
 def symbols():
     '''Parse `const size_t Name = sizeof/offsetof(...)` and layout classes.'''
-    text = open(PB_C, encoding='utf-8').read()
+    parts = []
+    for dirpath, _dirs, files in os.walk(GENERATED):
+        for name in sorted(files):
+            if name.endswith('.pb.c'):
+                parts.append(open(os.path.join(dirpath, name), encoding='utf-8').read())
+    text = '\n'.join(parts)
     classes = dict(re.findall(r'ada-layout-class (\S+) (stable|pointer)', text))
     items = re.findall(
         r'const size_t (\w+) = (sizeof|offsetof)\(([^;]+)\);', text)
@@ -35,6 +42,8 @@ def write_probe(path, items):
         '#include <stddef.h>',
         '#include <stdint.h>',
         '#include "sample.pb.h"',
+        '#include "events.pb.h"',
+        '#include "log.pb.h"',
         'const unsigned probe[] = {',
     ]
     for name, kind, expr in items:
@@ -102,19 +111,23 @@ def arm_values(gcc, items):
 
 
 def gnat_r(gcc, extra_args):
+    chunks = []
+    includes = [
+        '-I' + os.path.join(ROOT, 'ada', 'src'),
+        '-I' + GENERATED,
+    ]
     with tempfile.TemporaryDirectory() as tmp:
-        out = os.path.join(tmp, 'rep.txt')
-        cmd = [gcc, '-c', '-gnatc', '-gnat2022', '-gnatR3',
-               '-I' + os.path.join(ROOT, 'ada', 'src'),
-               '-o', os.path.join(tmp, 'sample_pb.o'), ADS]
-        cmd[1:1] = extra_args
-        proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                               universal_newlines=True)
-        open(out, 'w', encoding='utf-8').write(proc.stdout)
-        if proc.returncode != 0:
-            sys.stderr.write(proc.stdout)
-            raise SystemExit('gnatR failed: %s' % ' '.join(cmd))
-        return proc.stdout
+        for ads in ADS_FILES:
+            cmd = [gcc, '-c', '-gnatc', '-gnat2022', '-gnatR3'] + includes + [
+                '-o', os.path.join(tmp, os.path.splitext(os.path.basename(ads))[0] + '.o'), ads]
+            cmd[1:1] = extra_args
+            proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                   universal_newlines=True)
+            chunks.append(proc.stdout)
+            if proc.returncode != 0:
+                sys.stderr.write(proc.stdout)
+                raise SystemExit('gnatR failed: %s' % ' '.join(cmd))
+    return '\n'.join(chunks)
 
 
 def parse_gnatr(text):
@@ -132,6 +145,10 @@ def parse_gnatr(text):
         return types.setdefault(name, {'size': None, 'fields': {}})
 
     for line in text.splitlines():
+        m = re.search(r"for (\w+)'Alignment use (\d+);", line)
+        if m:
+            slot(m.group(1))['align'] = int(m.group(2))
+            continue
         m = re.search(r"for (\w+)'Object_Size use (\d+);", line)
         if m:
             slot(m.group(1))['size'] = int(m.group(2)) // 8
@@ -204,6 +221,10 @@ def main():
         },
         'Sample_payload_t': {'bytes': 'Sample_payload_t_c_off_bytes'},
         'Note': {'text': 'Note_c_off_text'},
+        'google_protobuf_Timestamp': {
+            'seconds': 'google_protobuf_Timestamp_c_off_seconds',
+            'nanos': 'google_protobuf_Timestamp_c_off_nanos',
+        },
     }
     by_name = {name: av for (name, _k, _e), av in zip(items, arm_vals)}
     for ada_type, fields in ada_checks.items():
@@ -224,6 +245,15 @@ def main():
             size_sym = 'Note_c_size'
         if info['size'] != by_name[size_sym]:
             mismatches.append('ARM Ada %s size %s C %s' % (ada_type, info['size'], by_name[size_sym]))
+    ts = find_type(parsed, 'google_protobuf_Timestamp')
+    if (ts is None or ts.get('align') != 8 or ts.get('size') != 16
+            or ts['fields'].get('seconds') != 0 or ts['fields'].get('nanos') != 8
+            or by_name.get('google_protobuf_Timestamp_c_off_seconds') != 0
+            or by_name.get('google_protobuf_Timestamp_c_off_nanos') != 8
+            or by_name.get('google_protobuf_Timestamp_c_size') != 16):
+        mismatches.append('Timestamp int64 alignment/size %s c_size=%s nanos=%s' % (
+            ts, by_name.get('google_protobuf_Timestamp_c_size'),
+            by_name.get('google_protobuf_Timestamp_c_off_nanos')))
     out_path = os.environ.get('LAYOUT_REPORT', '')
     if out_path:
         open(out_path, 'w', encoding='utf-8').write('\n'.join(report) + '\n')

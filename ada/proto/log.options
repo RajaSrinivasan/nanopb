@@ -1,0 +1,2 @@
+log.proto type:FT_STATIC
+LogEntry.note max_size:32

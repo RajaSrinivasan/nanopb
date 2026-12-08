@@ -113,6 +113,44 @@ class AdaSpecTests(unittest.TestCase):
             self.assertIn('=> 2', text)
             self.assertIn(': constant E :=', text)
 
+    def test_cross_file_timestamp_name_is_shared(self):
+        text = open(os.path.join(ROOT, 'ada', 'generated', 'events_pb.ads'),
+                    encoding='utf-8').read()
+        log = open(os.path.join(ROOT, 'ada', 'generated', 'log_pb.ads'),
+                   encoding='utf-8').read()
+        self.assertIn('Timestamp_Pb.google_protobuf_Timestamp', text)
+        self.assertIn('has_revised', text)
+        self.assertIn('hops_count', text)
+        self.assertIn('which_when', text)
+        self.assertIn('Events_Pb.Event', log)
+
+    def test_keyword_type_name_matches_across_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, 'a.proto'), 'w', encoding='utf-8') as proto:
+                proto.write('syntax = "proto2";\nmessage Type { required int32 x = 1; }\n')
+            with open(os.path.join(tmp, 'b.proto'), 'w', encoding='utf-8') as proto:
+                proto.write(
+                    'syntax = "proto2";\nimport "a.proto";\n'
+                    'message Wrap { required Type item = 1; }\n')
+            proc = run(['--ada-spec', '--strip-path', '-q', '-I', tmp, '-D', tmp,
+                        'a.proto', 'b.proto'], cwd=tmp)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            owner = open(os.path.join(tmp, 'a_pb.ads'), encoding='utf-8').read()
+            user = open(os.path.join(tmp, 'b_pb.ads'), encoding='utf-8').read()
+            self.assertIn('type Type_Id is record', owner)
+            self.assertIn('A_Pb.Type_Id', user)
+
+    def test_exported_name_clash_is_an_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, 'clash.proto'), 'w', encoding='utf-8') as proto:
+                proto.write(
+                    'syntax = "proto2";\n'
+                    'message Type { required int32 x = 1; }\n'
+                    'message Type_Id { required int32 y = 1; }\n')
+            proc = run(['--ada-spec', '-q', '-D', tmp, 'clash.proto'], cwd=tmp)
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertIn('already used', proc.stderr)
+
     def test_protoc_plugin_emits_ada(self):
         proto = os.path.join(ROOT, 'ada', 'proto', 'sample.proto')
         with tempfile.TemporaryDirectory() as tmp:

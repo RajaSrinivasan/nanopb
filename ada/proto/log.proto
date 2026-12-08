@@ -1,0 +1,9 @@
+syntax = "proto2";
+
+import "events.proto";
+
+// Second user proto. Event is defined in events.proto, not in this file.
+message LogEntry {
+    required Event event = 1;
+    optional string note = 2;
+}

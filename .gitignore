@@ -4,8 +4,8 @@
 *.o
 *.pb.c
 *.pb.h
-!ada/generated/*.pb.c
-!ada/generated/*.pb.h
+!ada/generated/**/*.pb.c
+!ada/generated/**/*.pb.h
 ada/nanopb_host/obj/
 ada/nanopb_host/bin/
 ada/nanopb_host/lib/

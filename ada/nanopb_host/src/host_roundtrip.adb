@@ -2,9 +2,12 @@ with Ada.Command_Line;
 with Ada.Streams;
 with Ada.Text_IO;
 with Interfaces.C;
+with Events_Pb;
+with Log_Pb;
 with Nanopb;
 with Note_Support;
 with Sample_Pb;
+with Timestamp_Pb;
 with System;
 
 procedure Host_Roundtrip is
@@ -133,6 +136,11 @@ procedure Host_Roundtrip is
       Put_Line ("LAYOUT Sample_c_off_reading" & Img (Sample_Pb.Sample_C_Off_reading));
       Put_Line ("LAYOUT Sample_c_off_gain" & Img (Sample_Pb.Sample_C_Off_gain));
       Put_Line ("LAYOUT Note_c_size" & Img (Sample_Pb.Note_C_Size));
+      Put_Line ("LAYOUT Timestamp_c_size" & Img (Timestamp_Pb.google_protobuf_Timestamp_C_Size));
+      Put_Line ("LAYOUT Timestamp_off_seconds" &
+        Img (Timestamp_Pb.google_protobuf_Timestamp_C_Off_seconds));
+      Put_Line ("LAYOUT Timestamp_off_nanos" &
+        Img (Timestamp_Pb.google_protobuf_Timestamp_C_Off_nanos));
       Put_Line ("LAYOUT Sample_object_bytes" &
         Integer'Image (Sample_Pb.Sample'Object_Size / System.Storage_Unit));
       Put_Line ("LAYOUT Sample_value_bytes" &
@@ -217,6 +225,84 @@ procedure Host_Roundtrip is
       Put_Line (Label & " wire" & Got'Image & " matches C (sized" & Sized'Image & ")");
    end Round_Trip;
 
+   function C_Encode_Log
+     (Buf : System.Address; Cap : Nanopb.Size_T) return Nanopb.Size_T
+     with Import, Convention => C, External_Name => "c_encode_log";
+
+   function C_Check_Log
+     (Buf : System.Address; Len : Nanopb.Size_T) return Interfaces.C.int
+     with Import, Convention => C, External_Name => "c_check_log";
+
+   procedure Timestamp_Round_Trip is
+      Buf   : Stream_Element_Array (1 .. 512) := [others => 0];
+      C_Buf : Stream_Element_Array (1 .. 512) := [others => 0];
+      Msg   : aliased Log_Pb.LogEntry;
+      Stream : aliased Nanopb.OStream;
+      Got, C_Len : Nanopb.Size_T;
+      Name : constant Interfaces.C.char_array := Interfaces.C.To_C ("cross");
+   begin
+      Nanopb.Memset
+        (Msg'Address, 0,
+         Nanopb.Size_T (Log_Pb.LogEntry'Object_Size / System.Storage_Unit));
+      Msg.event.occurred := (seconds => 1_700_000_000, nanos => 125_000_000);
+      Msg.event.has_revised := Nanopb.To_Bool (True);
+      Msg.event.revised := (seconds => 1_700_000_001, nanos => 1);
+      Msg.event.hops_count := 2;
+      Msg.event.hops (0) := (seconds => 1_700_000_002, nanos => 2);
+      Msg.event.hops (1) := (seconds => 1_700_000_003, nanos => 3);
+      Msg.event.which_when := 4;
+      Msg.event.when_Id.scheduled := (seconds => 1_700_000_004, nanos => 4);
+      Msg.has_note := Nanopb.To_Bool (True);
+      Msg.note (0 .. Name'Length - 1) := Name;
+
+      Stream := Nanopb.Pb_Ostream_From_Buffer
+        (Buf (Buf'First)'Address, Nanopb.Size_T (Buf'Length));
+      if not Nanopb.Is_True (Nanopb.Pb_Encode
+        (Stream'Access, Log_Pb.LogEntry_Msg'Access, Msg'Address))
+      then
+         Fail ("log ada encode");
+         return;
+      end if;
+      Got := Stream.Bytes_Written;
+      C_Len := C_Encode_Log (C_Buf (C_Buf'First)'Address, Nanopb.Size_T (C_Buf'Length));
+      if C_Len = 0 or else C_Len /= Got then
+         Fail ("log length ada" & Got'Image & " c" & C_Len'Image);
+         return;
+      end if;
+      for I in 1 .. Stream_Element_Offset (C_Len) loop
+         if Buf (I) /= C_Buf (I) then
+            Fail ("log byte" & I'Image & " differs from C");
+            return;
+         end if;
+      end loop;
+      if C_Check_Log (Buf (Buf'First)'Address, Got) /= 0 then
+         Fail ("log C rejected Ada bytes");
+      end if;
+
+      declare
+         Decoded : aliased Log_Pb.LogEntry;
+         Input : aliased Nanopb.IStream :=
+           Nanopb.Pb_Istream_From_Buffer (C_Buf (C_Buf'First)'Address, C_Len);
+      begin
+         if not Nanopb.Is_True (Nanopb.Pb_Decode
+           (Input'Access, Log_Pb.LogEntry_Msg'Access, Decoded'Address))
+           or else Decoded.event.occurred.seconds /= 1_700_000_000
+           or else Decoded.event.occurred.nanos /= 125_000_000
+           or else not Nanopb.Is_True (Decoded.event.has_revised)
+           or else Decoded.event.revised.nanos /= 1
+           or else Decoded.event.hops_count /= 2
+           or else Decoded.event.hops (1).nanos /= 3
+           or else Decoded.event.which_when /= 4
+           or else Decoded.event.when_Id.scheduled.seconds /= 1_700_000_004
+           or else not Nanopb.Is_True (Decoded.has_note)
+         then
+            Fail ("log Ada decode of C bytes");
+         else
+            Put_Line ("timestamp log wire" & Got'Image & " matches C");
+         end if;
+      end;
+   end Timestamp_Round_Trip;
+
    procedure Note_Round_Trip is
       Buf : Stream_Element_Array (1 .. 16) := [others => 0];
       Len : constant Nanopb.Size_T :=
@@ -240,6 +326,7 @@ begin
    Round_Trip (Ticks => False);
    Round_Trip (Ticks => True);
    Note_Round_Trip;
+   Timestamp_Round_Trip;
    if Failures = 0 then
       Put_Line ("ALL CHECKS PASSED");
    else

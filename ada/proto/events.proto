@@ -1,0 +1,15 @@
+syntax = "proto2";
+
+import "google/protobuf/timestamp.proto";
+
+// A record that carries google.protobuf.Timestamp in every static shape
+// nanopb supports: required (no has_), optional (has_), repeated, and oneof.
+message Event {
+    required google.protobuf.Timestamp occurred = 1;
+    optional google.protobuf.Timestamp revised = 2;
+    repeated google.protobuf.Timestamp hops = 3;
+    oneof when {
+        google.protobuf.Timestamp scheduled = 4;
+        uint32 immediate = 5;
+    }
+}

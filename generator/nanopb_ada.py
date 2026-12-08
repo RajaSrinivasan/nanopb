@@ -50,8 +50,9 @@ def ada_ident(name):
     text = re.sub(r'_+', '_', text).strip('_')
     if not text or text[0].isdigit():
         text = 'N_' + text
+    # A trailing underscore is illegal in Ada, so a keyword is suffixed with _Id.
     if text.lower() in ADA_KEYWORDS:
-        text += '_'
+        text += '_Id'
     return text
 
 
@@ -103,6 +104,19 @@ class Scope(object):
             if cand.lower() not in self.used:
                 return self.reserve(cand, owner)
             n += 1
+
+    def export_name(self, c_name, what):
+        '''Name another file can recompute with ada_ident. Never add a suffix.'''
+        ada = ada_ident(c_name)
+        key = ada.lower()
+        if key in self.used and self.used[key] != what:
+            raise AdaUnsupported(
+                "%s must be declared as %s so other Ada packages can name it, "
+                "but that identifier is already used by %s. Rename the .proto type. "
+                "Helper names (arrays, unions) may be suffixed; exported message and "
+                "enum types are not."
+                % (what, ada, self.used[key]))
+        return self.reserve(ada, what)
 
 
 class AdaArtifacts(object):
@@ -440,7 +454,7 @@ class Emitter(object):
                 % enum.names)
         bits = _enum_bits(enum)
         c_name = _c_type_name(self.style, enum.names)
-        ada = self.scope.unique(ada_ident(c_name), 'enum %s' % c_name)
+        ada = self.scope.export_name(c_name, 'enum %s' % c_name)
         self.local_names[c_name] = ada
 
         first_for_value = {}
@@ -548,11 +562,11 @@ class Emitter(object):
                 "(GNAT Pack is not GCC __attribute__((packed)), and the descriptor stores C offsets)"
                 % message.name)
         c_name = _c_type_name(self.style, message.name)
-        ada = self.scope.unique(ada_ident(c_name), 'message %s' % c_name)
+        ada = self.scope.export_name(c_name, 'message %s' % c_name)
         self.local_names[c_name] = ada
         self.message_ada[c_name] = ada
         self.descriptors.append((
-            self.scope.unique(ada + '_Msg', 'descriptor %s' % c_name),
+            self.scope.export_name(ada + '_Msg', 'descriptor %s' % c_name),
             '%s_msg' % c_name))
 
         comps = CompList(Scope(ada))
@@ -644,6 +658,10 @@ class Emitter(object):
         spec.append('--  packed_struct, packed_enum, extension ranges, and custom')
         spec.append('--  callback_datatype are rejected.')
         spec.append('--')
+        spec.append('--  A submessage from another file is Package.Type. The package name')
+        spec.append('--  comes from that .proto basename, and the type name is the C type')
+        spec.append('--  with an Ada keyword suffix when required (type -> type_Id).')
+        spec.append('--  Both files compute that name; a clash is an error, not a rename.')
         spec.append('--  which_<oneof> stores the protobuf tag, not an Ada discriminant.')
         spec.append('--  The Unchecked_Union discriminant is not part of the C layout.')
         spec.append('--  Elaboration compares \'Object_Size and component addresses')

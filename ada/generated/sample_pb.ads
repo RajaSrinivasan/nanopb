@@ -8,6 +8,10 @@
 --  packed_struct, packed_enum, extension ranges, and custom
 --  callback_datatype are rejected.
 --
+--  A submessage from another file is Package.Type. The package name
+--  comes from that .proto basename, and the type name is the C type
+--  with an Ada keyword suffix when required (type -> type_Id).
+--  Both files compute that name; a clash is an error, not a rename.
 --  which_<oneof> stores the protobuf tag, not an Ada discriminant.
 --  The Unchecked_Union discriminant is not part of the C layout.
 --  Elaboration compares 'Object_Size and component addresses

@@ -77,7 +77,24 @@ they change struct layout. `which_<oneof>` is the protobuf tag number. The
 `Unchecked_Union` discriminant is not stored. Give strings and bytes a bound
 (`max_size` includes the terminating NUL). A component whose name matches its
 type (`unit` / `Unit`) is emitted as `unit_Value` because Ada names are
-case-insensitive.
+case-insensitive. That rename is local to the record. Message and enum type
+names are not given a private suffix: both files compute the same Ada name
+from the C type (`google_protobuf_Timestamp`, or `Type_Id` when the C name is
+the keyword `type`). If that name is already used in the package, generation
+stops with an error instead of inventing a different name.
+
+A field whose type lives in another `.proto` is `Package.Type`. The package
+name is the other file's basename (`timestamp.proto` → `Timestamp_Pb`).
+Generate that file with `--ada-spec` too, or the `with` will not resolve.
+`google.protobuf.Timestamp` is the usual case: every record that carries one
+embeds the same 16-byte struct (`int64 seconds` at 0, `int32 nanos` at 8,
+alignment 8 on both the host and Cortex-M4). Proto2 `required` has no `has_`
+flag; `optional` does; `repeated` needs `max_count`; a oneof stores the tag
+in `which_`. None of that changes the timestamp wire format. The generated
+`timestamp.pb.*` and `timestamp_pb.ad*` files are committed under
+`ada/generated` (including `google/protobuf/timestamp.pb.h`, which is the
+include path nanopb emits). Rebuild them with `--ada-spec` when nanopb or
+`timestamp.proto` changes; `alr build` does not run protoc.
 
 Two Alire crates share `ada/src` (the runtime binding) and `ada/generated`
 (the sample message). Each builds with `alr build`:
