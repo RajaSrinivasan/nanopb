@@ -40,10 +40,13 @@ jobs:
         with:
           python-version: '3.x'
 
-      - name: Install protoc
+      - name: Install protoc and Python protobuf
         run: |
           sudo apt-get update
-          sudo apt-get install -y protobuf-compiler python3-protobuf unzip curl
+          sudo apt-get install -y protobuf-compiler unzip curl
+          # setup-python is ahead of the distro interpreter on PATH, so the
+          # apt python3-protobuf package is invisible to `python3`.
+          python3 -m pip install --upgrade protobuf
 
       - name: Install Alire
         run: |
